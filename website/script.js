@@ -1,4 +1,3 @@
-
 const INF = Infinity;
 
 let selectedAlgorithm = "brute";
@@ -12,7 +11,7 @@ const algorithmInfo = {
         space: "O(V)",
         explanation: [
             "Start from the selected source location.",
-            "Explore every possible path without visiting a location twice.",
+            "Explore every possible simple path without visiting a location twice.",
             "Calculate the distance of every path reaching the destination.",
             "Choose the path with the minimum distance."
         ]
@@ -23,9 +22,9 @@ const algorithmInfo = {
         space: "O(V² log V)",
         explanation: [
             "Represent the delivery network as a distance matrix.",
-            "Divide the allowed path length into smaller parts recursively.",
-            "Combine the smaller results using min-plus matrix multiplication.",
-            "Find the minimum distance and reconstruct the delivery route."
+            "Recursively divide the matrix exponent into smaller parts.",
+            "Combine smaller results using min-plus matrix multiplication.",
+            "Use the resulting distance matrix to reconstruct the shortest route."
         ]
     },
     dynamic: {
@@ -34,9 +33,9 @@ const algorithmInfo = {
         space: "O(V)",
         explanation: [
             "Set the source distance to zero and all other distances to infinity.",
-            "Consider every road and update distances when a shorter route is found.",
-            "Repeat the process up to V - 1 times.",
-            "Use the final distances and parent locations to reconstruct the shortest route."
+            "Consider every directed edge and relax it when a shorter route is found.",
+            "Repeat for at most V - 1 passes, stopping early if no distance changes.",
+            "Use parent locations to reconstruct the shortest route."
         ]
     },
     greedy: {
@@ -44,10 +43,10 @@ const algorithmInfo = {
         time: "O(V²)",
         space: "O(V)",
         explanation: [
-            "Set the source distance to zero.",
+            "Set the source distance to zero and all other distances to infinity.",
             "Select the unvisited location with the smallest known distance.",
-            "Update the distances of its neighbouring locations.",
-            "Repeat until all reachable locations are processed."
+            "Update the distances of its unvisited neighbours when a shorter route is found.",
+            "Repeat until the destination is selected or no reachable location remains."
         ]
     }
 };
@@ -230,6 +229,46 @@ function escapeHTML(value) {
     })[character]);
 }
 
+function formatDistance(value) {
+    return value === INF ? "INF" : String(value);
+}
+
+function formatRoute(path, names) {
+    return path.length
+        ? path.map(index => escapeHTML(names[index])).join(" → ")
+        : "No route available";
+}
+
+function matrixToHTML(matrix, names) {
+    let html = `<div class="solution-table-wrap"><table class="matrix-table solution-matrix"><thead><tr><th>From / To</th>`;
+
+    names.forEach(name => {
+        html += `<th>${escapeHTML(name)}</th>`;
+    });
+
+    html += `</tr></thead><tbody>`;
+
+    matrix.forEach((row, i) => {
+        html += `<tr><th>${escapeHTML(names[i])}</th>`;
+        row.forEach(value => {
+            html += `<td>${formatDistance(value)}</td>`;
+        });
+        html += `</tr>`;
+    });
+
+    html += `</tbody></table></div>`;
+    return html;
+}
+
+function distanceListHTML(dist, names) {
+    return `<div class="solution-table-wrap"><table class="matrix-table solution-matrix">
+        <thead><tr><th>Location</th><th>Current shortest distance</th></tr></thead>
+        <tbody>${dist.map((value, i) =>
+            `<tr><th>${escapeHTML(names[i])}</th><td>${formatDistance(value)}</td></tr>`
+        ).join("")}</tbody>
+    </table></div>`;
+}
+
 // Read and validate user input
 function readInput() {
     const count = Number(document.getElementById("locationCount").value);
@@ -305,21 +344,56 @@ function bruteForce(graph, source, destination) {
     const visited = Array(n).fill(false);
     let bestDistance = INF;
     let bestPath = [];
+    const steps = [];
+    let completedPaths = 0;
+
+    steps.push({
+        title: "Initialize the search",
+        detail: `Start at ${source + 1}. Mark the source as visited. Initially, the best known distance is INF.`
+    });
 
     function search(current, distance, path) {
         if (current === destination) {
+            completedPaths++;
+            const routeText = path.map(index => `Location ${index + 1}`).join(" → ");
+
+            steps.push({
+                title: `Complete path ${completedPaths}`,
+                detail: `Reached the destination using ${routeText}. Total distance = ${distance}.`
+            });
+
             if (distance < bestDistance) {
                 bestDistance = distance;
                 bestPath = [...path];
+
+                steps.push({
+                    title: "Update the best solution",
+                    detail: `This path is shorter than the previous best. New best distance = ${bestDistance}; best route = ${routeText}.`
+                });
+            } else {
+                steps.push({
+                    title: "Keep the previous best",
+                    detail: `${distance} is not smaller than the current best distance ${bestDistance}. No update is needed.`
+                });
             }
             return;
         }
 
         for (let next = 0; next < n; next++) {
             if (!visited[next] && graph[current][next] > 0) {
+                steps.push({
+                    title: "Explore a road",
+                    detail: `From Location ${current + 1}, explore Location ${next + 1}. Road distance = ${graph[current][next]}. New route distance = ${distance + graph[current][next]}.`
+                });
+
                 visited[next] = true;
                 search(next, distance + graph[current][next], [...path, next]);
                 visited[next] = false;
+
+                steps.push({
+                    title: "Backtrack",
+                    detail: `Return to Location ${current + 1} and unmark Location ${next + 1} so another possible route can be explored.`
+                });
             }
         }
     }
@@ -327,13 +401,26 @@ function bruteForce(graph, source, destination) {
     visited[source] = true;
     search(source, 0, [source]);
 
-    return { distance: bestDistance, path: bestPath };
+    if (completedPaths === 0) {
+        steps.push({
+            title: "No valid route",
+            detail: "No simple path connects the selected source and destination."
+        });
+    }
+
+    return { distance: bestDistance, path: bestPath, steps };
 }
 
-// Min-plus matrix multiplication
-function minPlusMultiply(A, B) {
+// Min-plus matrix multiplication.
+// Every output cell is the minimum sum through an intermediate location.
+function minPlusMultiply(A, B, traceSteps, names, label) {
     const n = A.length;
     const C = Array.from({ length: n }, () => Array(n).fill(INF));
+
+    traceSteps.push({
+        title: label,
+        detail: "For every pair of locations i and j, calculate A[i][k] + B[k][j] for each intermediate location k, then keep the minimum."
+    });
 
     for (let i = 0; i < n; i++) {
         for (let j = 0; j < n; j++) {
@@ -343,24 +430,49 @@ function minPlusMultiply(A, B) {
         }
     }
 
+    traceSteps.push({
+        title: `${label} – resulting matrix`,
+        matrix: C
+    });
+
     return C;
 }
 
 // Recursive matrix exponentiation
-function minPlusPower(A, exponent) {
+function minPlusPower(A, exponent, traceSteps, names) {
+    traceSteps.push({
+        title: `Compute matrix power A^${exponent}`,
+        detail: exponent === 1
+            ? "Base case: A^1 is the original distance matrix."
+            : `Divide the exponent ${exponent} into smaller recursive parts.`
+    });
+
     if (exponent === 1) return A;
 
-    const half = minPlusPower(A, Math.floor(exponent / 2));
-    const squared = minPlusMultiply(half, half);
+    const half = minPlusPower(A, Math.floor(exponent / 2), traceSteps, names);
+    const squared = minPlusMultiply(
+        half,
+        half,
+        traceSteps,
+        names,
+        `Combine recursive results to calculate the squared matrix`
+    );
 
     if (exponent % 2 === 0) return squared;
 
-    return minPlusMultiply(squared, A);
+    return minPlusMultiply(
+        squared,
+        A,
+        traceSteps,
+        names,
+        "Multiply once more by A because the exponent is odd"
+    );
 }
 
 // 2. DIVIDE AND CONQUER
-function divideAndConquer(graph, source, destination) {
+function divideAndConquer(graph, source, destination, names) {
     const n = graph.length;
+    const steps = [];
 
     const matrix = graph.map((row, i) =>
         row.map((value, j) =>
@@ -368,23 +480,49 @@ function divideAndConquer(graph, source, destination) {
         )
     );
 
+    steps.push({
+        title: "Step 1 – Build the distance matrix",
+        detail: "Replace every missing direct road (0 away from the diagonal) with INF. Keep diagonal values as 0.",
+        matrix
+    });
+
     let maxEdges = 1;
 
     while (maxEdges < n - 1) {
         maxEdges *= 2;
     }
 
-    const shortest = minPlusPower(matrix, maxEdges);
+    steps.push({
+        title: "Step 2 – Choose the matrix exponent",
+        detail: `There are ${n} locations, so a shortest simple path needs at most ${n - 1} edges. The implementation chooses ${maxEdges} as the next power of 2 that is at least ${n - 1}.`
+    });
+
+    const shortest = minPlusPower(matrix, maxEdges, steps, names);
     const bestDistance = shortest[source][destination];
 
+    steps.push({
+        title: "Step 3 – Read the shortest distance",
+        detail: `The matrix entry from ${names[source]} to ${names[destination]} is ${formatDistance(bestDistance)}.`,
+        matrix: shortest
+    });
+
     if (bestDistance === INF) {
-        return { distance: INF, path: [] };
+        steps.push({
+            title: "No route exists",
+            detail: "The destination cannot be reached from the source."
+        });
+        return { distance: INF, path: [], steps };
     }
 
     const path = [source];
     const visited = Array(n).fill(false);
     let current = source;
     visited[current] = true;
+
+    steps.push({
+        title: "Step 4 – Reconstruct the route",
+        detail: `Start route reconstruction at ${names[source]}. At each step, choose a direct unvisited neighbour whose road distance plus its remaining shortest distance equals the current shortest distance.`
+    });
 
     while (current !== destination) {
         let nextLocation = -1;
@@ -406,20 +544,37 @@ function divideAndConquer(graph, source, destination) {
             throw new Error("Could not reconstruct the Divide and Conquer route.");
         }
 
+        steps.push({
+            title: `Choose ${names[nextLocation]}`,
+            detail: `${names[current]} → ${names[nextLocation]} costs ${graph[current][nextLocation]}. Remaining shortest distance from ${names[nextLocation]} to ${names[destination]} is ${shortest[nextLocation][destination]}. Their sum equals ${shortest[current][destination]}.`
+        });
+
         current = nextLocation;
         visited[current] = true;
         path.push(current);
     }
 
-    return { distance: bestDistance, path };
+    steps.push({
+        title: "Final route",
+        detail: `Shortest route: ${path.map(index => names[index]).join(" → ")}. Total distance = ${bestDistance}.`
+    });
+
+    return { distance: bestDistance, path, steps };
 }
 
 // 3. DYNAMIC PROGRAMMING: BELLMAN-FORD
-function bellmanFord(graph, source, destination) {
+function bellmanFord(graph, source, destination, names) {
     const n = graph.length;
     const dist = Array(n).fill(INF);
     const parent = Array(n).fill(-1);
+    const steps = [];
     dist[source] = 0;
+
+    steps.push({
+        title: "Step 1 – Initialize distances",
+        detail: `Set the source ${names[source]} to 0. Set every other location to INF.`,
+        distances: [...dist]
+    });
 
     const edges = [];
 
@@ -431,22 +586,51 @@ function bellmanFord(graph, source, destination) {
         }
     }
 
+    steps.push({
+        title: "Step 2 – Build the edge list",
+        detail: `The undirected roads are represented in both directions, giving ${edges.length} directed edges for relaxation.`
+    });
+
     for (let i = 0; i < n - 1; i++) {
         let changed = false;
+        const updates = [];
 
         for (const [u, v, weight] of edges) {
             if (dist[u] !== INF && dist[u] + weight < dist[v]) {
+                const oldDistance = dist[v];
                 dist[v] = dist[u] + weight;
                 parent[v] = u;
                 changed = true;
+
+                updates.push(
+                    `Update ${names[v]}: min(${formatDistance(oldDistance)}, ${names[u]} distance ${dist[u]} + road ${weight}) = ${dist[v]}. Parent of ${names[v]} becomes ${names[u]}.`
+                );
             }
         }
 
-        if (!changed) break;
+        steps.push({
+            title: `Step 3 – Pass ${i + 1}`,
+            detail: updates.length
+                ? updates.join(" ")
+                : "No distance was improved during this pass.",
+            distances: [...dist]
+        });
+
+        if (!changed) {
+            steps.push({
+                title: "Early stopping",
+                detail: "No distance changed in this pass, so another pass cannot improve the result. Stop early."
+            });
+            break;
+        }
     }
 
     if (dist[destination] === INF) {
-        return { distance: INF, path: [] };
+        steps.push({
+            title: "No route exists",
+            detail: `No path connects ${names[source]} to ${names[destination]}.`
+        });
+        return { distance: INF, path: [], steps };
     }
 
     const path = [];
@@ -458,17 +642,30 @@ function bellmanFord(graph, source, destination) {
     }
 
     path.reverse();
-    return { distance: dist[destination], path };
+
+    steps.push({
+        title: "Step 4 – Reconstruct the route",
+        detail: `Follow the parent locations backwards from the destination, then reverse the sequence. Final route: ${path.map(index => names[index]).join(" → ")}. Total distance = ${dist[destination]}.`
+    });
+
+    return { distance: dist[destination], path, steps };
 }
 
 // 4. GREEDY: DIJKSTRA
-function dijkstra(graph, source, destination) {
+function dijkstra(graph, source, destination, names) {
     const n = graph.length;
     const dist = Array(n).fill(INF);
     const visited = Array(n).fill(false);
     const parent = Array(n).fill(-1);
+    const steps = [];
 
     dist[source] = 0;
+
+    steps.push({
+        title: "Step 1 – Initialize distances",
+        detail: `Set the source ${names[source]} to 0. Set every other location to INF. No locations have been visited yet.`,
+        distances: [...dist]
+    });
 
     for (let count = 0; count < n; count++) {
         let u = -1;
@@ -479,11 +676,31 @@ function dijkstra(graph, source, destination) {
             }
         }
 
-        if (u === -1 || dist[u] === INF) break;
+        if (u === -1 || dist[u] === INF) {
+            steps.push({
+                title: "Stop the search",
+                detail: "No unvisited reachable location remains."
+            });
+            break;
+        }
 
         visited[u] = true;
 
-        if (u === destination) break;
+        steps.push({
+            title: `Step ${count + 2} – Select ${names[u]}`,
+            detail: `Select ${names[u]} because it has the smallest known distance (${dist[u]}) among all unvisited locations. Mark it visited.`,
+            distances: [...dist]
+        });
+
+        if (u === destination) {
+            steps.push({
+                title: "Destination selected",
+                detail: `The destination ${names[destination]} has been selected. Because all road weights are non-negative, its shortest distance is now final.`
+            });
+            break;
+        }
+
+        const updates = [];
 
         for (let v = 0; v < n; v++) {
             if (
@@ -491,14 +708,31 @@ function dijkstra(graph, source, destination) {
                 graph[u][v] > 0 &&
                 dist[u] + graph[u][v] < dist[v]
             ) {
+                const oldDistance = dist[v];
                 dist[v] = dist[u] + graph[u][v];
                 parent[v] = u;
+
+                updates.push(
+                    `${names[v]}: min(${formatDistance(oldDistance)}, ${dist[u]} + ${graph[u][v]}) = ${dist[v]}; parent becomes ${names[u]}.`
+                );
             }
         }
+
+        steps.push({
+            title: `Relax neighbours of ${names[u]}`,
+            detail: updates.length
+                ? updates.join(" ")
+                : "No neighbouring distance was improved.",
+            distances: [...dist]
+        });
     }
 
     if (dist[destination] === INF) {
-        return { distance: INF, path: [] };
+        steps.push({
+            title: "No route exists",
+            detail: `No path connects ${names[source]} to ${names[destination]}.`
+        });
+        return { distance: INF, path: [], steps };
     }
 
     const path = [];
@@ -510,36 +744,75 @@ function dijkstra(graph, source, destination) {
     }
 
     path.reverse();
-    return { distance: dist[destination], path };
+
+    steps.push({
+        title: "Final route",
+        detail: `Follow the parent locations to reconstruct the route: ${path.map(index => names[index]).join(" → ")}. Total distance = ${dist[destination]}.`
+    });
+
+    return { distance: dist[destination], path, steps };
 }
 
-// Display algorithm results
+function renderStep(step, index, names) {
+    let content = `<section class="solution-step">
+        <h5>Step ${index + 1}: ${escapeHTML(step.title)}</h5>
+        <p>${escapeHTML(step.detail || "")}</p>`;
+
+    if (step.matrix) {
+        content += matrixToHTML(step.matrix, names);
+    }
+
+    if (step.distances) {
+        content += distanceListHTML(step.distances, names);
+    }
+
+    content += `</section>`;
+    return content;
+}
+
+// Display algorithm results, including the actual working generated by the algorithm
 function displayResult(algorithm, result, data) {
     const info = algorithmInfo[algorithm];
     const resultDiv = document.getElementById("result");
 
-    const route = result.path.length
-        ? result.path.map(index => escapeHTML(data.names[index])).join(" → ")
-        : "No route available";
+    const route = formatRoute(result.path, data.names);
 
     const distance = result.distance === INF
         ? "No route available"
         : `${result.distance} distance units`;
 
+    const stepsHTML = result.steps && result.steps.length
+        ? result.steps.map((step, index) =>
+            renderStep(step, index, data.names)
+        ).join("")
+        : "<p>No step details are available.</p>";
+
     resultDiv.innerHTML = `
         <h3>${info.name}</h3>
-        <h4>Step-by-Step Explanation</h4>
+
+        <h4>Algorithm Overview</h4>
         <ol>
             ${info.explanation.map(step => `<li>${step}</li>`).join("")}
         </ol>
+
+        <h4>Step-by-Step Problem Solution</h4>
+        <p>The following steps are generated from the input you entered and the actual execution of this algorithm.</p>
+        <div class="solution-steps">
+            ${stepsHTML}
+        </div>
+
         <h4>Time Complexity</h4>
         <p>${info.time}</p>
+
         <h4>Space Complexity</h4>
         <p>${info.space}</p>
+
         <h4>Shortest Delivery Route</h4>
         <p>${route}</p>
+
         <h4>Minimum Delivery Distance</h4>
         <p><strong>${distance}</strong></p>
+
         <p>Starting Location: ${escapeHTML(data.names[data.source])}</p>
         <p>Destination Location: ${escapeHTML(data.names[data.destination])}</p>
     `;
@@ -558,11 +831,26 @@ function runAlgorithm(algorithm) {
         if (algorithm === "brute") {
             result = bruteForce(data.graph, data.source, data.destination);
         } else if (algorithm === "divide") {
-            result = divideAndConquer(data.graph, data.source, data.destination);
+            result = divideAndConquer(
+                data.graph,
+                data.source,
+                data.destination,
+                data.names
+            );
         } else if (algorithm === "dynamic") {
-            result = bellmanFord(data.graph, data.source, data.destination);
+            result = bellmanFord(
+                data.graph,
+                data.source,
+                data.destination,
+                data.names
+            );
         } else {
-            result = dijkstra(data.graph, data.source, data.destination);
+            result = dijkstra(
+                data.graph,
+                data.source,
+                data.destination,
+                data.names
+            );
         }
 
         displayResult(algorithm, result, data);
